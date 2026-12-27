@@ -1,6 +1,7 @@
 """Sync BaekjoonHub records without overwriting study notes."""
 import os, re, json, time
 from pathlib import Path
+from datetime import date as Date, timedelta
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from urllib.parse import quote
@@ -43,6 +44,23 @@ def parse(p):
     code = "https://github.com/dddd2356/algorithm-study/tree/main/" + quote(p.parent.as_posix())
     return platform, number, title, level, date, url, code
 
+def completion_updates(old, submitted):
+    # Only a newly recorded or newer submission changes study state.
+    previous = old["풀이일"]["date"]
+    fresh = not previous or submitted > previous["start"][:10]
+    if not fresh:
+        return {}
+    updates = {"풀이일": {"date": {"start": submitted}}}
+    status = (old["상태"]["select"] or {}).get("name")
+    if status != "복습 필요":
+        updates["상태"] = {"select": {"name": "완료"}}
+    if not old["복습일"]["date"]:
+        updates["복습일"] = {"date": {"start": next_review(submitted)}}
+    return updates
+
+def next_review(submitted):
+    return (Date.fromisoformat(submitted) + timedelta(days=1)).isoformat()
+
 def main():
     records = {}
     for platform in ("백준", "프로그래머스"):
@@ -81,10 +99,7 @@ def main():
                  "동기화 키":rich(platform+":"+number)}
         if page:
             old = page["properties"]
-            if not old["풀이일"]["date"]:
-                props["풀이일"] = {"date":{"start":date}}
-            if old["상태"]["select"] is None or old["상태"]["select"]["name"] in ("학습 예정","풀이 중"):
-                props["상태"] = {"select":{"name":"기록 확인 필요"}}
+            props.update(completion_updates(old, date))
             if not old["난이도"]["rich_text"]:
                 props["난이도"] = rich(level)
             api("PATCH", "pages/"+page["id"], {"properties":props})
@@ -92,7 +107,8 @@ def main():
             props.update({"문제명":{"title":[{"text":{"content":title}}]},
                 "문제 번호":rich(number), "플랫폼":{"select":{"name":platform}},
                 "난이도":rich(level), "풀이일":{"date":{"start":date}},
-                "상태":{"select":{"name":"기록 확인 필요"}},
+                "상태":{"select":{"name":"완료"}},
+                "복습일":{"date":{"start":next_review(date)}},
                 "독립 풀이":{"select":{"name":"미확인"}}})
             children = [{"object":"block","type":"heading_2","heading_2":{"rich_text":[{"type":"text","text":{"content":heading}}]}} for heading in
                 ("문제 이해","나의 접근 방법","제출 코드 (상단 코드 링크 참고)","오답 및 개선","핵심 개념 및 해설","복습 기록")]
