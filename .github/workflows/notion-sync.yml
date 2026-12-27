@@ -1,0 +1,31 @@
+name: DevRoad Notion sync
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '백준/**'
+      - '프로그래머스/**'
+      - 'scripts/notion_sync.py'
+      - '.github/workflows/notion-sync.yml'
+permissions:
+  contents: read
+concurrency:
+  group: devroad-notion-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate parser
+        run: DRY_RUN=1 python scripts/notion_sync.py
+      - name: Sync Notion
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_DATA_SOURCE_ID: ${{ secrets.NOTION_DATA_SOURCE_ID }}
+        run: python scripts/notion_sync.py
