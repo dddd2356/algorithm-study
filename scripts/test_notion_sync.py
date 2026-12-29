@@ -111,6 +111,24 @@ class IncrementalTest(unittest.TestCase):
             ns.main()
         collect.assert_called_once_with(None)
 
+    def test_deployment_reconciles_and_replays_real_record(self):
+        env = {"SYNC_MODE": "incremental", "DRY_RUN": "0", "REPLAY_FROM": "",
+               "NOTION_DATA_SOURCE_ID": "source"}
+        stats = {"queries": 1, "updated": 0, "created": 0, "unchanged": 1}
+        with patch.dict(os.environ, env), patch.object(ns, "git", side_effect=[b"head", b"scripts/notion_sync.py"]), patch.object(ns, "success_base", return_value="base"), patch.object(ns, "changed_dirs", return_value=set()), patch.object(ns, "selected_records", return_value={KEY: RECORD}) as collect, patch.object(ns, "sync", return_value=stats) as sync:
+            ns.main()
+        collect.assert_called_once_with(None)
+        self.assertEqual(sync.call_args_list[0].kwargs, {"full": True})
+        self.assertEqual(sync.call_args_list[1].args, ("source", {KEY: RECORD}))
+
+    def test_normal_incremental_does_not_run_full(self):
+        env = {"SYNC_MODE": "incremental", "DRY_RUN": "0", "REPLAY_FROM": "",
+               "NOTION_DATA_SOURCE_ID": "source"}
+        stats = {"queries": 1, "updated": 0, "created": 0, "unchanged": 1}
+        with patch.dict(os.environ, env), patch.object(ns, "git", side_effect=[b"head", b""]), patch.object(ns, "success_base", return_value="base"), patch.object(ns, "changed_dirs", return_value={Path("백준/2557")}), patch.object(ns, "selected_records", return_value={KEY: RECORD}), patch.object(ns, "sync", return_value=stats) as sync:
+            ns.main()
+        sync.assert_called_once_with("source", {KEY: RECORD}, full=False)
+
     def test_git_diff_catches_multiple_pushes_and_unicode_paths(self):
         cwd = os.getcwd()
         with tempfile.TemporaryDirectory() as tmp:
