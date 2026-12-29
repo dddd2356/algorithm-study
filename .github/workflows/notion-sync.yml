@@ -1,24 +1,46 @@
 name: DevRoad Notion sync
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'full: reconcile all / incremental: changed problems'
+        type: choice
+        options: [full, incremental]
+        default: full
+      replay_from:
+        description: 'Optional earlier main commit SHA for incremental replay'
+        type: string
+        required: false
   push:
     branches: [main]
     paths:
       - '백준/**'
       - '프로그래머스/**'
       - 'scripts/notion_sync.py'
+      - 'scripts/test_notion_sync.py'
+      - '.github/workflows/notion-sync.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/**'
       - '.github/workflows/notion-sync.yml'
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: devroad-notion-sync
+  group: ${{ github.event_name == 'pull_request' && format('devroad-test-{0}', github.event.pull_request.number) || 'devroad-notion-sync' }}
   cancel-in-progress: false
 jobs:
   sync:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -27,7 +49,11 @@ jobs:
       - name: Validate parser
         run: DRY_RUN=1 python scripts/notion_sync.py
       - name: Sync Notion
+        if: github.event_name != 'pull_request'
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_DATA_SOURCE_ID: ${{ secrets.NOTION_DATA_SOURCE_ID }}
+          GH_TOKEN: ${{ github.token }}
+          SYNC_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'incremental' }}
+          REPLAY_FROM: ${{ github.event_name == 'workflow_dispatch' && inputs.replay_from || '' }}
         run: python scripts/notion_sync.py
