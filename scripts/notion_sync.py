@@ -223,6 +223,7 @@ def main():
     if mode not in ("full", "incremental"):
         raise ValueError("Invalid SYNC_MODE")
     dirs = None
+    deployment = False
     if mode == "incremental":
         head = git("rev-parse", "HEAD").decode().strip()
         base = success_base(head)
@@ -236,6 +237,13 @@ def main():
         if base:
             dirs = changed_dirs(base, head)
             print(f"Incremental range: {base}..{head}; changed directories={len(dirs)}")
+            # Changes to the synchronizer itself require a full reconciliation:
+            # older records may need repairs under the new rules.
+            deployment = bool(git("diff", "--name-only", base, head, "--",
+                                  "scripts/notion_sync.py", ".github/workflows/notion-sync.yml"))
+            if deployment:
+                print("Synchronizer changed; full reconciliation and live targeted replay")
+                dirs = None
         else:
             print("No usable successful checkpoint; full reconciliation")
     records = selected_records(dirs)
@@ -243,8 +251,19 @@ def main():
     if os.getenv("DRY_RUN") == "1":
         return
     started = time.monotonic()
-    stats = sync(os.environ["NOTION_DATA_SOURCE_ID"], records, full=dirs is None)
+    source = os.environ["NOTION_DATA_SOURCE_ID"]
+    stats = sync(source, records, full=dirs is None)
     print("Sync result:", json.dumps(stats), f"elapsed={time.monotonic()-started:.2f}s")
+    if deployment and records:
+        # Replay one real, already reconciled submission through the exact
+        # incremental path. No synthetic problem or study data is inserted.
+        key = max(records, key=lambda item: records[item][4])
+        replay_started = time.monotonic()
+        replay_stats = sync(source, {key: records[key]})
+        print(f"Deployment replay {key[0]}:{key[1]}:", json.dumps(replay_stats),
+              f"elapsed={time.monotonic()-replay_started:.2f}s")
+        if replay_stats["created"] or replay_stats["updated"] or replay_stats["unchanged"] != 1:
+            raise RuntimeError("Deployment replay was not idempotent; inspect Notion data")
 
 
 if __name__ == "__main__":
